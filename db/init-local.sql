@@ -1,0 +1,4 @@
+CREATE ROLE assetflow_runtime NOLOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS;
+CREATE ROLE assetflow_app LOGIN PASSWORD 'local-runtime-only' INHERIT;
+GRANT assetflow_runtime TO assetflow_app;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;

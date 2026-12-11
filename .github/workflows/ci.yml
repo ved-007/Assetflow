@@ -1,0 +1,70 @@
+name: Verify
+on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: cp .env.example .env.local
+      - run: docker compose up -d --wait
+      - name: Verify the local object bucket
+        run: >
+          curl --fail --silent --show-error --head --retry 5 --retry-all-errors --retry-delay 2
+          --aws-sigv4 aws:amz:us-east-1:s3 --user assetflow-local:local-object-storage-only
+          http://127.0.0.1:9000/assetflow-private
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm db:migrate
+      - name: Smoke-test the production image
+        shell: bash
+        run: |
+          docker build --tag assetflow:ci .
+          sed '/^MIGRATION_DATABASE_URL=/d' .env.example > "$RUNNER_TEMP/assetflow-container.env"
+
+          trap 'docker rm -f assetflow-ci >/dev/null 2>&1 || true' EXIT
+          docker run --detach --name assetflow-ci --network assetflow_default \
+            --publish 127.0.0.1:3100:3000 \
+            --env-file "$RUNNER_TEMP/assetflow-container.env" \
+            --env DATABASE_URL=postgresql://assetflow_app:local-runtime-only@postgres:5432/assetflow \
+            --env BETTER_AUTH_URL=http://localhost:3100 \
+            --env STORAGE_ENDPOINT=http://storage:8333 \
+            --env SMTP_URL=smtp://mail:1025 \
+            assetflow:ci
+
+          if ! curl --fail --silent --show-error --max-time 5 \
+              --retry 15 --retry-all-errors --retry-delay 2 --retry-max-time 45 \
+              http://localhost:3100/api/ready | jq --exit-status '.status == "ready"'; then
+            docker logs assetflow-ci
+            exit 1
+          fi
+
+          login_status=$(curl --silent --show-error --max-time 5 --output /dev/null \
+            --write-out '%{http_code}' http://localhost:3100/login)
+          if [[ "$login_status" != 200 ]]; then
+            echo "Expected HTTP 200 from /login, got $login_status"
+            docker logs assetflow-ci
+            exit 1
+          fi
+      - run: pnpm test:integration
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - run: pnpm test:e2e
+        env:
+          ASSETFLOW_E2E_PRODUCTION: "1"
+
+      - name: Stop local services
+        if: always()
+        run: docker compose down --volumes
