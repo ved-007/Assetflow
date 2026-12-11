@@ -2,8 +2,8 @@
 
 ## Function placement and latency
 
-The checked-in `vercel.json` places functions in Sydney (`syd1`), alongside the
-current Supabase database in `ap-southeast-2`. Keep these locations aligned if
+The checked-in `vercel.json` places functions in Tokyo (`hnd1`), alongside the
+current Supabase database in `ap-northeast-1`. Keep these locations aligned if
 moving the database. AssetFlow performs multiple queries within transactions;
 placing the application across the ocean from PostgreSQL adds latency to each
 query.
@@ -16,7 +16,8 @@ performance check. Changes to `vercel.json` take effect on a new deployment.
 ## Organization enrollment
 
 This application serves one organization. Configure `ORGANIZATION_DOMAINS` with
-the approved email domains and working SMTP before enabling real registration.
+approved email domains or `ORGANIZATION_EMAILS` with individual approved addresses,
+and configure working SMTP before enabling real registration.
 The organization allowlist defaults to `assetflow.com`. `MAIL_ENABLED` defaults to
 `false`. Set `MAIL_ENABLED=true` only after SMTP and the sending identity are
 configured. Verify delivery before inviting users.
@@ -26,7 +27,7 @@ allows registration by every verified mailbox on that domain, not an individual
 invitation list. Do not allow a public email provider's domain unless that broad
 access is intended.
 
-When email is disabled or the domain list is empty, `/signup` redirects to `/login` and the sign-in page
+When email is disabled or both allowlists are empty, `/signup` redirects to `/login` and the sign-in page
 hides its registration link. Disabled email also hides the reset link and blocks
 email-based signup/reset API requests with a clear unavailable response.
 

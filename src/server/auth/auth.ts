@@ -9,7 +9,8 @@ import { database, runtimePool } from "../db/client";
 import { withWorkspace } from "../db/scope";
 
 export function allowsEnrollment(email: string) {
-  return config().MAIL_ENABLED && config().ORGANIZATION_DOMAINS.has(email.toLowerCase().split("@").at(-1) ?? "");
+  const normalized = email.toLowerCase();
+  return config().MAIL_ENABLED && (config().ORGANIZATION_EMAILS.has(normalized) || config().ORGANIZATION_DOMAINS.has(normalized.split("@").at(-1) ?? ""));
 }
 
 async function sendAccountMail(to: string, subject: string, text: string) {

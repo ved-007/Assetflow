@@ -23,6 +23,11 @@ describe("deployment configuration", () => {
     expect(configSchema.safeParse({ ...env, ORGANIZATION_DOMAINS: domain }).success).toBe(false);
   });
 
+  it("normalizes individual enrollment addresses and rejects invalid addresses", () => {
+    expect([...configSchema.parse({ ...env, ORGANIZATION_EMAILS: " Person@Example.com " }).ORGANIZATION_EMAILS]).toEqual(["person@example.com"]);
+    expect(configSchema.safeParse({ ...env, ORGANIZATION_EMAILS: "invalid" }).success).toBe(false);
+  });
+
   it("rejects weak secrets and invalid pool limits", () => {
     expect(configSchema.safeParse({ ...env, JOB_SECRET: "short" }).success).toBe(false);
     expect(configSchema.safeParse({ ...env, DATABASE_POOL_MAX: 0 }).success).toBe(false);

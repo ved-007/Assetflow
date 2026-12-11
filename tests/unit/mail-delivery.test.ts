@@ -11,14 +11,21 @@ vi.mock("@/server/config", () => ({ config: () => ({
   MAIL_ENABLED: true, SMTP_URL: "smtp://localhost:1025", MAIL_FROM: "assetflow@example.test",
   BETTER_AUTH_URL: "https://assetflow.example", BETTER_AUTH_SECRET: "a".repeat(64),
   ORGANIZATION_DOMAINS: new Set(["assetflow.com"]),
+  ORGANIZATION_EMAILS: new Set(["person@example.test"]),
 }) }));
 vi.mock("@/server/db/client", () => ({ database: vi.fn(), runtimePool: vi.fn() }));
-import { auth } from "../../src/server/auth/auth";
+import { allowsEnrollment, auth } from "../../src/server/auth/auth";
 
 type Send = (input: { user: { email: string }; url: string }) => Promise<void>;
 type Options = { emailAndPassword: { sendResetPassword: Send }; emailVerification: { sendVerificationEmail: Send } };
 
 describe("serverless account mail", () => {
+  it("allows an individual address without allowing its entire domain", () => {
+    expect(allowsEnrollment("PERSON@example.test")).toBe(true);
+    expect(allowsEnrollment("other@example.test")).toBe(false);
+    expect(allowsEnrollment("user@assetflow.com")).toBe(true);
+  });
+
   it("waits for verification and reset delivery before completing the hook", async () => {
     const options = (await auth() as unknown as { options: Options }).options;
     for (const send of [options.emailVerification.sendVerificationEmail, options.emailAndPassword.sendResetPassword]) {

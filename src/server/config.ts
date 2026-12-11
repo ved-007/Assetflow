@@ -13,6 +13,9 @@ export const configSchema = z.object({
   SMTP_URL: z.url({ protocol: /^smtps?$/ }),
   MAIL_FROM: z.string().min(1),
   JOB_SECRET: z.string().min(32),
+  ORGANIZATION_EMAILS: z.string().default("").transform((value) => new Set(
+    value.toLowerCase().split(",").map((item) => item.trim()).filter(Boolean),
+  )).refine((emails) => [...emails].every((email) => z.email().safeParse(email).success), "Use comma-separated email addresses."),
   ORGANIZATION_DOMAINS: z.string().default("assetflow.com").transform((value) => new Set(
     value.toLowerCase().split(",").map((item) => item.trim()).filter(Boolean),
   )).refine((domains) => [...domains].every((domain) => domain.length <= 253 && domain.includes(".") && domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))), "Use comma-separated email domains, without @ or URL prefixes."),
