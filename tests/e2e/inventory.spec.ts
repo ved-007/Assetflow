@@ -34,6 +34,10 @@ test("Admin manages the directory and a department cycle is rejected", async ({ 
   await page.getByRole("link", { name: "Categories", exact: true }).click();
   await expect(page.getByRole("rowheader", { name: "Test instruments" })).toBeVisible();
   await expect(page.getByText("Channel count", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add category", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Workshop tools");
+  await page.getByRole("dialog").getByRole("button", { name: "Add category", exact: true }).click();
+  await expect(page.getByRole("rowheader", { name: "Workshop tools" })).toBeVisible();
 
   await page.getByRole("link", { name: "Employees", exact: true }).click();
   await page.getByRole("button", { name: "Edit Raj Mehta", exact: true }).click();
@@ -42,6 +46,12 @@ test("Admin manages the directory and a department cycle is rejected", async ({ 
   await page.getByLabel("Confirm new permissions").check();
   await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(page.getByRole("row").filter({ hasText: "Raj Mehta" })).toContainText("Asset Manager");
+  await signIn(page.request, "Anika Rao");
+  await page.goto("/assets");
+  await page.getByRole("button", { name: "Register asset", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Register asset" });
+  await editor.getByLabel("Home department").selectOption({ label: "Test workshop" });
+  await editor.getByRole("combobox", { name: "Category", exact: true }).selectOption({ label: "Workshop tools" });
 });
 
 test("asset tags stay unique under parallel registration and mobile lookup opens the correct record", async ({ page, browser }) => {
@@ -84,7 +94,14 @@ test("asset tags stay unique under parallel registration and mobile lookup opens
     expect((await other.request.get(`/api/v1/assets/${a.id}`)).status()).toBe(401);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/assets");
+    await page.goto("/dashboard");
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const navigation = page.getByRole("dialog", { name: "Navigation" });
+    await navigation.getByRole("link", { name: "Assets", exact: true }).click();
+    await expect(navigation).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Assets", exact: true })).toBeVisible();
+    await expect(page.locator(".inventory-table").first()).toBeAttached();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.getByRole("button", { name: "Scan label", exact: true }).click();
     await page.getByLabel("Asset tag, serial or label link").fill("MON-100");
     await page.getByRole("button", { name: "Find asset", exact: true }).click();

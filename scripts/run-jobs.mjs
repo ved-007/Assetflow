@@ -14,6 +14,14 @@ const response = await fetch(new URL("/api/v1/jobs", origin), {
 if (!response.ok) throw new Error(`Scheduled jobs returned HTTP ${response.status}.`);
 const result = await response.json();
 // Do not log credentials, response headers, or arbitrary response content.
-console.info(JSON.stringify({ event: "scheduler_complete", status: response.status,
-  delivered: result.delivered, failed: result.failed }));
-if (result.failed > 0) process.exitCode = 1;
+console.info(JSON.stringify({
+  event: "scheduler_complete",
+  status: response.status,
+  claimed: result.claimed,
+  delivered: result.delivered,
+  skipped: result.skipped,
+  failed: result.failed,
+  exhausted: result.exhausted,
+  maxLagMs: result.maxLagMs,
+}));
+if (result.failed > 0 || result.exhausted > 0) process.exitCode = 1;

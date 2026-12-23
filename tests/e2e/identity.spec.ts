@@ -41,6 +41,12 @@ test("email verification gates employee access and reset tokens revoke sessions"
     const verification = mail.link(email, "Verify your AssetFlow email");
     expect(verification).toContain("/verify-email");
     const page = await context.newPage();
+    const invalid = new URL(verification);
+    invalid.searchParams.set("token", "invalid");
+    await page.goto(invalid.href);
+    await expect(page.getByText(/invalid or expired/)).toBeVisible();
+    await expect(page.getByText("Email verified. You can sign in.")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Resend verification email" })).toBeVisible();
     await page.goto(verification);
     await expect(page.getByRole("status")).toHaveText("Email verified. You can sign in.");
     await page.getByLabel("Email address").fill(email);
@@ -48,7 +54,7 @@ test("email verification gates employee access and reset tokens revoke sessions"
     await page.getByRole("button", { name: "Show password" }).click();
     await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("type", "text");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Workspace", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
     await expect(page.getByText("Employee", { exact: true }).first()).toBeVisible();
 
     const known = await post(request, "auth/request-password-reset", { email });

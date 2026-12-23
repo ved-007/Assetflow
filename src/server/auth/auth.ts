@@ -41,6 +41,7 @@ async function makeAuth() {
       max: 60,
       customRules: {
         "/sign-in/email": { window: 60, max: 12 },
+        "/send-verification-email": { window: 300, max: 3 },
         "/sign-up/email": { window: 60, max: 8 },
         "/request-password-reset": { window: 300, max: 6 },
       },

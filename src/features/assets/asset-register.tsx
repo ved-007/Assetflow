@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
-import { ClipboardList, Download, Package } from "lucide-react";
+import { ClipboardList, Download, Package, SlidersHorizontal } from "lucide-react";
 import { AssetLabel } from "@/components/patterns/asset-label";
 import { OperationalRefresh } from "@/features/workspace/operational-refresh";
 import { AssetEditor } from "./asset-editor";
@@ -39,24 +39,46 @@ export async function AssetRegister({ actor, params, id }: { actor: Actor; param
   const { result, options } = register;
   const detail = id ? await getAsset(actor, id) : null;
   const manager = actor.role === "manager";
+  const activeFilters = [values.category, values.status, values.department, values.location, values.sort !== "tag" ? values.sort : undefined].filter(Boolean).length;
   const custodyHistory = detail && activeView === "custody" ? await assignmentHistory(actor, detail.asset.id) : [];
   const repairHistory = detail && activeView === "repairs" ? (await maintenanceData(actor, { asset: detail.asset.id })).repairs : [];
+  const cardAction = (row: (typeof result.rows)[number]) => {
+    const unavailable = ["Lost", "Retired", "Disposed", "Under Maintenance"].includes(row.status);
+    if (!row.bookable && !unavailable) {
+      return row.current_holder
+        ? { label: "Request return", href: `/custody?item=${row.id}&action=return` }
+        : { label: "Custody", href: `/custody?item=${row.id}` };
+    }
+    if (row.bookable && !unavailable) return { label: "Book", href: `/bookings?asset=${row.id}` };
+    return { label: "View", href: `/assets/${row.id}${suffix}` };
+  };
   return <div className="workspace-content inventory-content"><OperationalRefresh />{!id && <RestoreAssetFocus />}
     <div className={id ? "catalog-behind-panel" : ""}>
       <header className="page-heading"><div><h1>Assets</h1><p className="page-intro">Find equipment by label, serial, or location.</p></div>
         <div className="page-actions"><ScanAsset />{manager && <AssetEditor options={options} currency={actor.currency} suffix={suffix} />}</div>
       </header>
       <form className="catalog-filter" action="/assets">
-        <label>Search assets<input type="search" name="q" defaultValue={values.q} placeholder="Tag, name or serial" /></label>
-        <label>Category<select name="category" defaultValue={values.category ?? ""}><option value="">All categories</option>
-          {options.categories.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}</select></label>
-        <label>Status<select name="status" defaultValue={values.status ?? ""}><option value="">All statuses</option>
-          {assetStates.map((state) => <option key={state}>{state}</option>)}</select></label>
-        <label>Department<select name="department" defaultValue={values.department ?? ""}><option value="">All departments</option>
-          {options.departments.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}</select></label>
-        <label>Location<input name="location" defaultValue={values.location} placeholder="Any location" /></label>
-        <label>Sort<select name="sort" defaultValue={values.sort}><option value="tag">Tag</option><option value="name">Name</option></select></label>
-        <button className="button secondary" type="submit">Apply filters</button>
+        <div className="catalog-search-row">
+          <label>Search assets<input type="search" name="q" defaultValue={values.q} placeholder="Tag, name or serial" /></label>
+          <button className="button secondary" type="submit">Apply filters</button>
+        </div>
+        <details className="catalog-filter-drawer" open={activeFilters > 0 || undefined}>
+          <summary className="button secondary"><SlidersHorizontal size={15} aria-hidden="true" /> Filters{activeFilters > 0 ? ` (${activeFilters})` : ""}</summary>
+          <div className="catalog-filter-fields">
+            <label>Category<select name="category" defaultValue={values.category ?? ""}><option value="">All categories</option>
+              {options.categories.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}</select></label>
+            <label>Status<select name="status" defaultValue={values.status ?? ""}><option value="">All statuses</option>
+              {assetStates.map((state) => <option key={state}>{state}</option>)}</select></label>
+            <label>Department<select name="department" defaultValue={values.department ?? ""}><option value="">All departments</option>
+              {options.departments.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}</select></label>
+            <label>Location<input name="location" defaultValue={values.location} placeholder="Any location" /></label>
+            <label>Sort<select name="sort" defaultValue={values.sort}><option value="tag">Tag</option><option value="name">Name</option></select></label>
+            <div className="catalog-filter-actions">
+              <button className="button primary" type="submit">Apply</button>
+              {activeFilters > 0 && <Link className="button secondary" href={values.q ? `/assets?q=${encodeURIComponent(values.q)}` : "/assets"}>Clear</Link>}
+            </div>
+          </div>
+        </details>
       </form>
       <div className="table-panel"><table className="data-table inventory-table">
         <thead><tr>{["Tag", "Name", "Category", "Holder", "Condition", "Status", "Location"].map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
@@ -66,6 +88,20 @@ export async function AssetRegister({ actor, params, id }: { actor: Actor; param
           <td>{row.holder ?? "—"}</td><td className="capitalize">{row.condition}</td>
           <td><span className={`status-pill ${row.status === "Available" ? "positive" : ""}`}>{row.status}</span></td><td>{row.location}</td>
         </tr>)}</tbody></table>
+        {result.rows.length > 0 && <ul className="asset-card-list" aria-label="Assets list">{result.rows.map((row) => {
+          const action = cardAction(row);
+          return <li key={row.id} data-current={id === row.id}>
+            <div className="asset-card-top">
+              <AssetLabel tag={row.tag} />
+              <span className={`status-pill ${row.status === "Available" ? "positive" : ""}`}>{row.status}</span>
+            </div>
+            <Link className="asset-card-title" href={`/assets/${row.id}${suffix}`} aria-label={`Open ${row.tag} ${row.name}`}>{row.name}</Link>
+            <div className="asset-card-bottom">
+              <p className="asset-card-meta">{row.holder ? `Assigned to ${row.holder}` : row.bookable ? "Shared resource" : "Unassigned"} · {row.location}</p>
+              <Link className="button secondary asset-card-action" href={action.href}>{action.label}</Link>
+            </div>
+          </li>;
+        })}</ul>}
         {!result.rows.length && <div className="empty-state"><Package size={25} aria-hidden="true" />
           <h2>{suffix ? "No matching assets" : "No assets yet"}</h2>
           <p>{suffix ? "Clear the filters or search for a different label." : manager ? "Register equipment to start tracking it here." : "When equipment is registered it will appear here."}</p>

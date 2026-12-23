@@ -25,5 +25,6 @@ export const observationSchema = z.strictObject({
 export const findingSchema = z.strictObject({
   decision: z.enum(["confirmed","dismissed"]), reason, expectedVersion,
 });
+export const replaceSchema = z.strictObject({ from: z.uuid(), to: z.uuid(), expectedVersion });
 export const closeSchema = z.strictObject({ expectedVersion });
 export const correctionSchema = z.strictObject({ reason, expectedVersion });

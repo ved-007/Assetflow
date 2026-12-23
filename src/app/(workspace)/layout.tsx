@@ -13,7 +13,7 @@ export default async function WorkspaceLayout({ children }: { children: React.Re
   const actor = await requirePageActor(safeDestination((await headers()).get("x-assetflow-destination")));
   const unread = await unreadCount(actor);
   return <div className="workspace-layout">
-    <aside className="sidebar"><Link className="sidebar-brand" href="/workspace"><Brand /></Link><WorkspaceNavigation role={actor.role} /></aside>
+    <aside className="sidebar"><Link className="sidebar-brand" href="/dashboard"><Brand /></Link><WorkspaceNavigation role={actor.role} /></aside>
     <div className="workspace-body">
       <header className="workspace-bar">
         <WorkspaceDrawer><WorkspaceNavigation role={actor.role} /></WorkspaceDrawer>

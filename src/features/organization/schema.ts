@@ -33,6 +33,8 @@ export const memberForm = z.strictObject({
   role: z.enum(["employee", "head", "manager", "admin"]),
   active: z.boolean(),
   expectedVersion: version,
+  appointHead: z.boolean().default(false),
+  previousHeadId: optionalReference,
   confirmRoleChange: z.boolean().default(false),
 });
 export const memberCreate = z.strictObject({ email: z.email(), departmentId: optionalReference });

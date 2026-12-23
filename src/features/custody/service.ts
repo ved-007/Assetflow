@@ -1,4 +1,5 @@
 import "server-only";
+import { liveDepartment } from "@/features/custody/department";
 import { sql } from "drizzle-orm";
 import type { z } from "zod";
 import { lockAsset, type LockedAsset } from "@/features/assets/service";
@@ -37,8 +38,8 @@ function ensureEligible(asset: LockedAsset, dueOn: string | null, { actor, now }
 
 async function currentAssignment(context: CommandContext, assetId: string) {
   const { rows: [row] } = await context.tx.execute<Assignment>(sql`
-    SELECT id,holder_member_id,holder_department_id,snapshot_holder,snapshot_department,snapshot_department_id,starts_at
-    FROM assignments WHERE asset_id = ${assetId} AND ended_at IS NULL FOR UPDATE
+    SELECT id,holder_member_id,holder_department_id,snapshot_holder,snapshot_department,${liveDepartment} AS snapshot_department_id,starts_at
+    FROM assignments x WHERE asset_id = ${assetId} AND ended_at IS NULL FOR UPDATE
   `);
   return row ?? null;
 }
@@ -60,9 +61,10 @@ async function recipient(context: CommandContext, target: RecipientInput): Promi
   return { memberId: null, departmentId: row.id, snapshotDepartmentId: row.id, label: row.name, department: row.name };
 }
 
-function canRequestFor(actor: Actor, target: Recipient) {
-  return actor.role === "manager" || target.memberId === actor.id || (actor.role === "head" &&
-    actor.departmentId !== null && target.snapshotDepartmentId === actor.departmentId);
+function canRequestFor(actor: Actor, target: Recipient, isHolder = false) {
+  if (actor.role === "manager" || target.memberId === actor.id) return true;
+  if (actor.role === "head" && actor.departmentId !== null && target.snapshotDepartmentId === actor.departmentId) return true;
+  return isHolder && target.memberId !== null && actor.departmentId !== null && target.snapshotDepartmentId === actor.departmentId;
 }
 
 async function departmentContact(context: CommandContext, id: string | null | undefined) {
@@ -135,10 +137,13 @@ export async function requestCustody(options: Mutation, input: RequestInput) {
     await ensureNoActiveRepair(tx, asset.id);
       const source = await currentAssignment(context, asset.id);
       if ((source?.id ?? null) !== input.sourceAssignmentId) throw stale();
-      if (input.type === "return" && source?.holder_member_id !== actor.id &&
-        await departmentContact(context, source?.holder_department_id) !== actor.id) forbidden("Only the current holder can request a return.");
+      const isHolder = Boolean(source && (source.holder_member_id === actor.id ||
+        await departmentContact(context, source.holder_department_id) === actor.id));
+      if (input.type === "return" && !isHolder) forbidden("Only the current holder can request a return.");
       const target = input.type === "return" ? null : await recipient(context, input);
-      if (target && !canRequestFor(actor, target)) forbidden("You can request equipment for yourself or an authorized recipient in your department.");
+      if (target && !canRequestFor(actor, target, input.type === "transfer" && isHolder)) {
+        forbidden("You can request equipment for yourself or an authorized recipient in your department.");
+      }
       if (target && source && ((target.memberId && target.memberId === source.holder_member_id) ||
         (target.departmentId && target.departmentId === source.holder_department_id))) throw invalid("Choose a different holder for this transfer.");
       const reviewDepartment = target?.snapshotDepartmentId && target.snapshotDepartmentId === asset.home_department_id &&

@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { BarChart3, Download } from "lucide-react";
 import { z } from "zod";
-import { BookingHeatmap, ReportChart } from "@/features/reports/chart";
-import { metrics, reportFilters, reportMetrics, type Metric } from "@/features/reports/model";
+import { BookingHeatmap, ReportChart, UtilizationTrendChart } from "@/features/reports/chart";
+import { metrics, reportFilters, reportMetrics, trendColumns, trendRows, type Metric } from "@/features/reports/model";
 import { readReport } from "@/features/reports/queries";
 import { requirePageActor } from "@/server/auth/actor";
 import { database } from "@/server/db/client";
@@ -40,7 +40,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const meta = reportMetrics[selected];
   return <div className="workspace-content">
     <header className="page-heading"><div><h1>Reports</h1><p className="page-intro">{actor.role === "head" ? "Department reporting" : "Organization reporting"} · {actor.timezone}</p></div>
-      <a className="button secondary" href={`/api/v1/reports/${selected}/export?${query}`}><Download size={16} /> Export CSV</a></header>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {selected === "utilization" && (report.trend?.length ?? 0) > 0 && <a className="button secondary" href={`/api/v1/reports/utilization/export?view=trend&${query}`}><Download size={16} /> Export trend CSV</a>}
+        <a className="button secondary" href={`/api/v1/reports/${selected}/export?${query}`}><Download size={16} /> Export CSV</a>
+      </div></header>
     <nav className="view-tabs" aria-label="Report metric">{metrics.map((metric) => <Link key={metric} aria-current={metric === selected ? "page" : undefined}
       href={`/reports?metric=${metric}&${query}`}>{titles[metric]}</Link>)}</nav>
     <form className="catalog-filter report-filters" action="/reports">
@@ -55,12 +58,25 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     </form>
     <section className="operations-panel report-panel">
       <header className="section-bar"><h2>{meta.title}</h2><span className="report-legend"><span aria-hidden="true" />{meta.unit}</span></header>
-      {report.chart.length > 0 && <ReportChart chart={report.chart} unit={meta.unit} percentage={selected === "utilization"} />}
+      {selected === "utilization" && report.trend && report.trend.length > 0 && <>
+        <p className="report-note">{report.trend[0].granularity === "day" ? "Daily" : "Weekly"} utilization trend in {actor.timezone}. Gaps indicate N/A (zero eligible hours).</p>
+        <UtilizationTrendChart trend={report.trend} />
+      </>}
+      {selected !== "utilization" && report.chart.length > 0 && <ReportChart chart={report.chart} unit={meta.unit} percentage={false} />}
+      {selected === "utilization" && report.chart.length > 0 && <ReportChart chart={report.chart} unit={`Mode summary (${meta.unit})`} percentage />}
       {selected === "heatmap" && report.rows.length > 0 && <BookingHeatmap rows={report.rows} />}
       {!report.rows.length && <div className="empty-state"><BarChart3 size={24} aria-hidden="true" /><h3>No report data</h3>
         <p>Try a different date range or clear the filters.</p><Link className="button secondary" href={`/reports?metric=${selected}`}>Clear filters</Link></div>}
+      {report.note && <p className="report-note">{report.note}</p>}
       {selected === "utilization" && report.rows.length > 0 && <p className="report-note">Custody is a proxy for use. N/A means the asset had no eligible time.</p>}
     </section>
+    {selected === "utilization" && report.trend && report.trend.length > 0 && <details className="report-details" open><summary>Trend buckets</summary>
+      <div className="table-panel" role="region" aria-label="Utilization trend data" tabIndex={0}><table className="data-table"><caption className="sr-only">Utilization trend over time</caption>
+        <thead><tr>{trendColumns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
+        <tbody>{trendRows(report.trend).map((row,index) => <tr key={index}>{row.map((value,column) =>
+          column === 0 ? <th scope="row" key={column}>{value}</th> : <td key={column}>{value ?? "N/A"}</td>)}</tr>)}</tbody>
+      </table></div>
+    </details>}
     {report.rows.length > 0 && <details className="report-details" open={selected !== "heatmap"}><summary>Data table</summary>
       <div className="table-panel" role="region" aria-label="Report data" tabIndex={0}><table className="data-table"><caption className="sr-only">{meta.title}</caption>
         <thead><tr>{report.columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>

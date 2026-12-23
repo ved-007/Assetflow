@@ -57,6 +57,7 @@ export async function openRepair(context: CommandContext, asset: LockedAsset, in
   const { rows: managers } = await tx.execute<{ id: string }>(sql`
     SELECT id FROM memberships WHERE active AND role = 'manager' AND id <> ${actor.id}
   `);
+  if (!managers.length) throw conflict("Ask an Admin to appoint another Asset Manager so this report can be reviewed independently.");
   await notify(tx, actor.workspaceId, now, managers.map(({ id }) => id), {
     eventId, kind: "approval", title: `${asset.tag} repair reported`, message: `${actor.name} reported an issue with ${asset.name}.`,
     href: `/maintenance?repair=${repair.id}`,
@@ -127,13 +128,13 @@ export function updateRepair(options: Mutation, id: string, input: Transition) {
       if (repair.state !== "pending") throw conflict("Only pending reports can be rejected.");
       next = "rejected";
     } else if (input.action === "assign") {
-      if (repair.state !== "approved") throw conflict("Approve the repair before assigning a technician.");
+      if (!["approved", "assigned", "in_progress"].includes(repair.state)) throw conflict("Approve the repair before assigning a technician.");
       const { rows: [member] } = await tx.execute<{ id: string; name: string }>(sql`
-        SELECT id,display_name AS name FROM memberships WHERE id = ${input.technicianId} AND active
+        SELECT id,display_name AS name FROM memberships WHERE id = ${input.technicianId} AND active FOR SHARE
       `);
       if (!member) throw invalid("Choose an active technician.");
       technician = member;
-      next = "assigned";
+      next = repair.state === "in_progress" ? "in_progress" : "assigned";
     } else if (input.action === "start") {
       if (repair.state !== "assigned") throw conflict("An assigned repair must be started before it can be resolved.");
       next = "in_progress";
@@ -160,11 +161,11 @@ export function updateRepair(options: Mutation, id: string, input: Transition) {
         service_due_on = coalesce(${input.action === "resolve" ? input.nextServiceOn : null}::date,service_due_on),
         version = version + 1,updated_at = ${now} WHERE id = ${asset.id}`);
     }
-    const eventId = await recordEvent(context, { action: `maintenance.${next}`, entityType: "asset", entityId: asset.id,
+    const eventId = await recordEvent(context, { action: technician && repair.technician_id ? "maintenance.reassigned" : `maintenance.${next}`, entityType: "asset", entityId: asset.id,
       label: `${asset.tag} · ${asset.name}`, departmentId: asset.home_department_id,
-      changes: { repairId: id, before: repair.state, after: saved.state, technician: technician?.name,
+      changes: { repairId: id, before: repair.state, after: saved.state, previousTechnician: repair.technician_label, technician: technician?.name,
         reason: input.action === "reject" ? input.reason : undefined } });
-    await notify(tx, actor.workspaceId, now, [repair.reporter_id, technician?.id], {
+    await notify(tx, actor.workspaceId, now, [repair.reporter_id, technician?.id, technician && repair.technician_id], {
       eventId, kind: "info", title: `${asset.tag} repair ${next.replaceAll("_"," ")}`,
       message: input.action === "reject" ? input.reason : `${asset.name} · ${next.replaceAll("_"," ")}`, href: `/maintenance?repair=${id}`,
     });

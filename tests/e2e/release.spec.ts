@@ -53,7 +53,7 @@ test("workspace screens pass automated accessibility checks in both themes", asy
     await inspect("/login", "Sign in");
     const { laptop: asset } = await prepareWorkspace();
     await signIn(page.request);
-    await inspect("/workspace", "Workspace");
+    await inspect("/workspace", "Dashboard");
     const search = page.getByRole("button", { name: "Search assets Ctrl K", exact: true });
     await search.focus();
     await page.keyboard.press("Control+k");

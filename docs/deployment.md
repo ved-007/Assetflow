@@ -80,19 +80,23 @@ Provide a private S3-compatible bucket and an internal ClamAV service for binary
 
 Route TCP traffic to port 3000 and probe `GET /api/ready`. Configure the scheduler to POST to `/api/v1/jobs` each minute with a Bearer credential. Use HTTPS at the reverse proxy. Omit query strings from proxy logs to protect signed attachment URLs and recovery tokens.
 
-In the host log collector, monitor the minute-level `scheduled_jobs` event for missed runs, sustained failures, exhausted jobs and rising `maxLagMs`.
+`GET /api/ready` intentionally checks only configuration, database connectivity, and runtime row-security privileges, returning `{ "status": "ready" }` without failing before the first scheduler tick or exposing internal job state. For scheduler health, probe `GET /api/v1/jobs` with `Authorization: Bearer <JOB_SECRET>`. It reads the workspace's `job_heartbeat` row (`checkedAt`, `delivered`, `skipped`, `failed`) alongside due `outbox` counts (`pending`, `exhausted`, `maxLagMs`) and flags `stale: true` when no heartbeat has been recorded within 3 minutes.
+
+In the host log collector, monitor the minute-level `scheduled_jobs` event (and `scheduler_complete` from `scripts/run-jobs.mjs`) for missed runs, sustained failures, unexpected skips, exhausted jobs and rising `maxLagMs`. In staging, exercise a scheduled audit opening, a booking reminder, an overdue alert, and a real ClamAV scan end to end.
+
+Uploads run preflight authorization, idempotency replay, version, and lifecycle checks before scanning and staging outside any database lock or transaction. Rejected files are never written to object storage; staged objects whose short final commit transaction fails or replays are removed immediately. If a process terminates between staging and commit/cleanup, remove unlinked objects out of band. In staging, measure slow scans alongside concurrent booking and return operations to confirm pool latency stays bounded.
 
 ## Release sequence
 
 1. Run the verification workflow against a fresh database.
 2. Take and verify a restorable backup. Tag the prior application image and retain it.
 3. Build the supplied container. Run `pnpm db:migrate` as an operator, then deploy the image against staging.
-4. Check readiness, verify account access and exercise inventory and bookings. Inspect scheduler failures and latency without logging user payloads.
+4. Check readiness, verify account access and exercise inventory, bookings, scheduled jobs (`GET`/`POST /api/v1/jobs`), and clean/rejected uploads. Inspect scheduler failures and latency without logging user payloads.
 5. Use owner-approved credentials and domain configuration for the public release.
 
 ## Local upload smoke test
 
-Start a private, loopback S3-compatible service with a dedicated `assetflow-upload-smoke` bucket. Use the corresponding environment settings from `.env.example` and start a loopback ClamAV daemon with this test-only entry in an `.hdb` file in its signature directory. Set `CLAMD_HOST` and `CLAMD_PORT` for that daemon.
+CI runs this check automatically against a dedicated `assetflow-upload-smoke` bucket and a loopback ClamAV container loaded with the test-only signature below. To run it locally, start a private, loopback S3-compatible service with a dedicated `assetflow-upload-smoke` bucket. Use the corresponding environment settings from `.env.example` and start a loopback ClamAV daemon with this test-only entry in an `.hdb` file in its signature directory. Set `CLAMD_HOST` and `CLAMD_PORT` for that daemon.
 
 ```text
 4c5fa13af4b99f55db0b75960067c73a:33:AssetFlow.Verification.Fixture

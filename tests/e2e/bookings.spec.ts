@@ -35,6 +35,15 @@ test("Room B2 rejects overlap, suggests the adjacent slot, preserves a failed mo
       FROM bookings b JOIN memberships m ON m.id = b.organizer_id
       WHERE b.workspace_id = $1 AND m.display_name = 'Raj Mehta' AND b.starts_at > now()
     `, [workspace]);
+    const inbox = await page.request.get("/api/v1/notifications?filter=booking");
+    expect((await inbox.json()).rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      href: `/bookings?asset=${saved.asset_id}&date=${bookingDay}#booking-${saved.id}`,
+    })]));
+    await expect(page.locator(".calendar-block")).toHaveCount(2);
+    const blocks = await page.locator(".calendar-block").evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().toJSON()));
+    expect(blocks.length).toBeGreaterThanOrEqual(2);
+    expect(blocks[1].top).toBeGreaterThanOrEqual(blocks[0].bottom);
     const slot = (start: string, end: string) => ({ startsAt: `${saved.day}T${start}:00+05:30`, endsAt: `${saved.day}T${end}:00+05:30` });
     const denied = await command(page.request, `bookings/${saved.id}`, { ...slot("09:00","09:45"), expectedVersion: 1 }, "PATCH");
     expect(denied.status(), await denied.text()).toBe(409);
@@ -63,6 +72,7 @@ test("Room B2 rejects overlap, suggests the adjacent slot, preserves a failed mo
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
+    await expect(page.getByRole("navigation", { name: "Calendar view" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Slot list", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   } finally {

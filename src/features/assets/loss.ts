@@ -5,13 +5,23 @@ import { ensureNoActiveRepair } from "@/features/maintenance/availability";
 import { recordEvent, type CommandContext } from "@/server/db/commands";
 import type { LockedAsset } from "./service";
 
+export async function expireRequests(context: CommandContext, asset: LockedAsset, reason: string) {
+  const { tx, actor, now } = context;
+  const { rows } = await tx.execute<{ id: string; requester_id: string }>(sql`
+    UPDATE custody_requests SET state = 'stale',decision_reason = ${reason},version = version + 1,updated_at = ${now}
+    WHERE asset_id = ${asset.id} AND state = 'requested' RETURNING id,requester_id`);
+  for (const request of rows) {
+    const eventId = await recordEvent(context, { action: "custody.expired", entityType: "asset", entityId: asset.id,
+      label: `${asset.tag} · ${asset.name}`, departmentId: asset.home_department_id, changes: { reason, requestId: request.id } });
+    await notify(tx, actor.workspaceId, now, [request.requester_id], { eventId, kind: "info", title: `${asset.tag} request closed`,
+      message: reason, href: `/custody?request=${request.id}` });
+  }
+}
+
 export async function reconcileLoss(context: CommandContext, asset: LockedAsset) {
   const { tx, actor, now } = context;
   await ensureNoActiveRepair(tx, asset.id);
-  await tx.execute(sql`
-    UPDATE custody_requests SET state = 'stale',version = version + 1,updated_at = ${now}
-    WHERE asset_id = ${asset.id} AND state = 'requested'
-  `);
+  await expireRequests(context, asset, "This asset was marked lost.");
   await tx.execute(sql`
     UPDATE assignments SET ended_at = greatest(${now}::timestamptz,starts_at + interval '1 microsecond'),
       end_reason = 'asset_lost',version = version + 1,updated_at = ${now}

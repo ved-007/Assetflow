@@ -1,7 +1,8 @@
 "use client";
 
 import { sendRequest } from "@/client/request";
-import { useState } from "react";
+import { usePathname } from "next/navigation";
+import { useState, useEffect, useRef } from "react";
 import { ChevronDown, Menu, X } from "lucide-react";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { roleLabels, type Role } from "@/features/organization/roles";
@@ -51,11 +52,29 @@ export function WorkspaceControls({ actor }: { actor: Member }) {
 
 export function WorkspaceDrawer({ children }: { children: React.ReactNode }) {
   const hydrated = useHydrated();
-  return <Dialog.Root>
+  const path = usePathname();
+  const [open, setOpen] = useState(false);
+  const destination = useRef<string | null>(null);
+  useEffect(() => {
+    if (open || !destination.current || destination.current !== path) return;
+    destination.current = null;
+    const frame = requestAnimationFrame(() => {
+      const heading = document.querySelector<HTMLElement>("main h1") ?? document.getElementById("main");
+      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, path]);
+  return <Dialog.Root key={path} open={open} onOpenChange={setOpen}>
     <Dialog.Trigger className="icon-control sidebar-toggle" aria-label="Open navigation" disabled={!hydrated}><Menu size={21} /></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="dialog-overlay" />
-      <Dialog.Content className="workspace-drawer">
+      <Dialog.Content className="workspace-drawer" onClick={event => {
+        const link = (event.target as Element).closest("a");
+        if (link && !event.ctrlKey && !event.metaKey) {
+          destination.current = link.pathname;
+          setOpen(false);
+        }
+      }}>
         <header><Dialog.Title>Navigation</Dialog.Title><Dialog.Close className="icon-control" aria-label="Close navigation"><X size={20} /></Dialog.Close></header>
         <Dialog.Description className="sr-only">AssetFlow workspace pages</Dialog.Description>
         {children}

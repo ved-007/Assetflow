@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, type KeyboardEvent } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { weekdays, type Report } from "./model";
+import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { weekdays, type Report, type TrendPoint } from "./model";
 
 export function ReportChart({ chart, unit, percentage }: { chart: Report["chart"]; unit: string; percentage: boolean }) {
   return <div className="chart-body">
@@ -15,6 +15,25 @@ export function ReportChart({ chart, unit, percentage }: { chart: Report["chart"
           formatter={(value) => [value,unit]} cursor={{ fill: "var(--canvas)" }} />
         <Bar dataKey="value" name={unit} fill="var(--action)" radius={[4,4,0,0]} isAnimationActive={false} />
       </BarChart>
+    </ResponsiveContainer>
+  </div>;
+}
+
+export function UtilizationTrendChart({ trend }: { trend: TrendPoint[] }) {
+  return <div className="chart-body">
+    <ResponsiveContainer width="100%" height={260} minWidth={0}>
+      <LineChart accessibilityLayer data={trend} margin={{ top: 10, right: 18, left: 2, bottom: 10 }}>
+        <CartesianGrid vertical={false} stroke="var(--line)" />
+        <XAxis dataKey="label" stroke="var(--secondary)" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
+        <YAxis domain={[0,100]} stroke="var(--secondary)" tick={{ fontSize: 11 }} width={44} unit="%" />
+        <Tooltip labelStyle={{ color: "var(--text)" }} contentStyle={{ background: "var(--surface)", borderColor: "var(--line)" }}
+          formatter={(value, name) => [value === null || value === undefined ? "N/A" : `${value}%`, name]} />
+        <Legend />
+        <Line type="monotone" dataKey="sharedPct" name="Shared resource" stroke="var(--action)" strokeWidth={2}
+          dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />
+        <Line type="monotone" dataKey="custodyPct" name="Custody proxy" stroke="var(--focus)" strokeWidth={2}
+          dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />
+      </LineChart>
     </ResponsiveContainer>
   </div>;
 }

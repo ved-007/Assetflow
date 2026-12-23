@@ -11,7 +11,7 @@ import { localDate } from "@/server/clock";
 import { assertVersion, forbidden, missing, recordEvent, runCommand } from "@/server/db/commands";
 import type { WorkspaceTransaction } from "@/server/db/scope";
 import { HttpError } from "@/server/http";
-import { correctionSchema, cycleSchema, findingSchema, observationSchema } from "./schema";
+import { replaceSchema, correctionSchema, cycleSchema, findingSchema, observationSchema } from "./schema";
 
 type Mutation = { actor: Actor; key: string };
 type Cycle = { id: string; name: string; state: "scheduled" | "open" | "closed"; version: number; opens_on: string;
@@ -31,13 +31,21 @@ async function lockCycle(tx: WorkspaceTransaction, id: string) {
 }
 
 async function auditors(tx: WorkspaceTransaction, cycleId: string) {
-  const { rows } = await tx.execute<{ member_id: string }>(sql`SELECT member_id FROM audit_assignees WHERE cycle_id = ${cycleId}`);
+  const { rows } = await tx.execute<{ member_id: string }>(sql`SELECT member_id FROM audit_assignees WHERE cycle_id = ${cycleId} AND active`);
   return rows.map(({ member_id }) => member_id);
+}
+
+async function checkReviewer(tx: WorkspaceTransaction, cycleId: string) {
+  const { rows } = await tx.execute(sql`SELECT m.id FROM memberships m WHERE m.active AND m.role = 'manager'
+    AND NOT EXISTS (SELECT 1 FROM audit_assignees aa WHERE aa.cycle_id = ${cycleId} AND aa.member_id = m.id)
+    ORDER BY m.id LIMIT 1 FOR SHARE`);
+  if (!rows.length) throw conflict("Keep one active Asset Manager outside the audit team to review findings.");
 }
 
 export async function activateAudit(tx: WorkspaceTransaction, workspaceId: string, id: string, now: Date, timezone: string) {
   const cycle = await lockCycle(tx, id);
   if (cycle.state !== "scheduled" || cycle.opens_on > localDate(now, timezone)) return false;
+  await checkReviewer(tx, id);
   await tx.execute(sql`
     INSERT INTO audit_items (workspace_id,cycle_id,asset_id,expected_tag,expected_name,expected_location,expected_holder,expected_version,created_at,updated_at)
     SELECT ${workspaceId},${id},a.id,a.tag,a.name,a.location,x.snapshot_holder,a.version,${now},${now}
@@ -87,6 +95,7 @@ export function scheduleAudit(options: Mutation, input: z.infer<typeof cycleSche
         VALUES (${actor.workspaceId},${cycle.id},${member.id},${member.display_name},${now},${now})
       `);
     }
+    await checkReviewer(tx, cycle.id);
     await recordEvent(context, { action: "audit.scheduled", entityType: "audit", entityId: cycle.id, label: input.name,
       departmentId: input.departmentId, changes: { opensOn: input.opensOn, closesOn: input.closesOn, scope: scopeLabel } });
     if (input.opensOn === today) {
@@ -99,6 +108,32 @@ export function scheduleAudit(options: Mutation, input: z.infer<typeof cycleSche
         (${input.opensOn}::date::timestamp AT TIME ZONE ${actor.timezone}),${now},${now})
     `);
     return cycle;
+  });
+}
+
+export function replaceAuditor(options: Mutation, id: string, input: z.infer<typeof replaceSchema>) {
+  return runCommand({ ...options, command: "audit.replace", roles: ["admin"], input: { id, ...input } }, async context => {
+    const { tx, actor, now } = context;
+    const cycle = await lockCycle(tx, id);
+    assertVersion(input.expectedVersion, cycle.version);
+    if (cycle.state === "closed") throw conflict("The report is locked.");
+    const { rows: [replacement] } = await tx.execute<{ display_name: string }>(sql`SELECT display_name FROM memberships
+      WHERE id = ${input.to} AND active AND NOT EXISTS (SELECT 1 FROM findings WHERE cycle_id = ${id} AND reviewer_id = ${input.to}) FOR SHARE`);
+    if (!replacement || input.from === input.to) throw invalid("Choose a different active member who has not reviewed this audit.");
+    const { rows: [prior] } = await tx.execute(sql`UPDATE audit_assignees SET active = false,updated_at = ${now}
+      WHERE cycle_id = ${id} AND member_id = ${input.from} AND active RETURNING member_label`);
+    if (!prior) throw conflict("Refresh the audit team.");
+    const result = await tx.execute(sql`INSERT INTO audit_assignees(workspace_id,cycle_id,member_id,member_label,created_at,updated_at)
+      VALUES (${actor.workspaceId},${id},${input.to},${replacement.display_name},${now},${now})
+      ON CONFLICT (workspace_id,cycle_id,member_id) DO UPDATE SET active = true,updated_at = ${now}
+      WHERE NOT audit_assignees.active RETURNING id`);
+    if (!result.rows.length) throw conflict("That auditor is already assigned.");
+    await checkReviewer(tx, id);
+    await tx.execute(sql`UPDATE audit_cycles SET version = version + 1,updated_at = ${now} WHERE id = ${id}`);
+    const eventId = await recordEvent(context, { action: "audit.reassigned", entityType: "audit", entityId: id, label: cycle.name,
+      changes: { before: prior.member_label, after: replacement.display_name } });
+    await notify(tx, actor.workspaceId, now, [input.to], { eventId, kind: "info", title: cycle.name, message: "You are now an auditor.", href: `/audits/${id}` });
+    return { id };
   });
 }
 
@@ -117,8 +152,15 @@ export function observeItem(options: Mutation, cycleId: string, assetId: string,
         AND asset_id = ${assetId} AND purpose = 'audit' AND state = 'clean'`);
       if (!rows.length) missing("evidence");
     }
-    await tx.execute(sql`
-      UPDATE findings SET state = 'superseded',version = version + 1,updated_at = ${now} WHERE item_id = ${item.id} AND state <> 'superseded'
+    if (item.observed) {
+      await tx.execute(sql`UPDATE audit_items i SET revisions = revisions || jsonb_build_object(
+        'version',i.version,'observed',i.observed,'location',i.observed_location,'notes',i.notes,
+        'attachment',i.attachment_id,'by',i.verifier_label,'at',i.verified_at,
+        'reviews',coalesce((SELECT jsonb_agg(jsonb_build_object('kind',kind,'state',state,'reviewer',reviewer_label,'reason',decision_reason))
+          FROM findings WHERE item_id = i.id AND state <> 'superseded'),'[]'::jsonb)) WHERE i.id = ${item.id}`);
+    }
+    const prior = await tx.execute(sql`
+      UPDATE findings SET state = 'superseded',version = version + 1,updated_at = ${now} WHERE item_id = ${item.id} AND state <> 'superseded' RETURNING kind
     `);
     const { rows: [saved] } = await tx.execute<{ id: string; version: number }>(sql`
       UPDATE audit_items SET observed = ${input.observed},observed_location = ${input.observedLocation},observed_asset_version = ${asset.version},
@@ -128,6 +170,7 @@ export function observeItem(options: Mutation, cycleId: string, assetId: string,
     const kinds = [];
     if (input.observed !== "verified") kinds.push(input.observed);
     if (input.observedLocation && input.observedLocation !== item.expected_location) kinds.push("location");
+    if (prior.rows.length && !kinds.length) kinds.push("reversal");
     for (const kind of kinds) {
       await tx.execute(sql`
         INSERT INTO findings (workspace_id,cycle_id,item_id,observation_version,kind,created_at,updated_at)
@@ -137,7 +180,7 @@ export function observeItem(options: Mutation, cycleId: string, assetId: string,
     const eventId = await recordEvent(context, { action: "audit.observed", entityType: "audit", entityId: cycleId, label: cycle.name,
       departmentId: cycle.department_id, changes: { assetId, tag: asset.tag, observation: input.observed, discrepancies: kinds } });
     if (kinds.length) {
-      const { rows: managers } = await tx.execute<{ id: string }>(sql`SELECT id FROM memberships WHERE role = 'manager' AND active`);
+      const { rows: managers } = await tx.execute<{ id: string }>(sql`SELECT id FROM memberships m WHERE role = 'manager' AND active AND NOT EXISTS (SELECT 1 FROM audit_assignees aa WHERE aa.member_id = m.id AND aa.cycle_id = ${cycleId})`);
       await notify(tx, actor.workspaceId, now, managers.map(({ id }) => id), {
         eventId, kind: "alert", title: `${asset.tag} audit discrepancy`, message: `${cycle.name} has a new observation to review.`, href: `/audits/${cycleId}`,
       });
@@ -153,7 +196,7 @@ export function decideFinding(options: Mutation, id: string, input: z.infer<type
     if (!pointer) missing("finding");
     const cycle = await lockCycle(tx, pointer.cycle_id);
     if (cycle.state !== "open") throw conflict("This report is locked.");
-    if ((await auditors(tx, cycle.id)).includes(actor.id)) forbidden("An independent Asset Manager must review the discrepancy.");
+    if ((await tx.execute(sql`SELECT 1 FROM audit_assignees WHERE cycle_id = ${cycle.id} AND member_id = ${actor.id}`)).rows.length) forbidden("An independent Asset Manager must review the discrepancy.");
     const { rows: [finding] } = await tx.execute<{ state: string; version: number; asset_id: string; observed_asset_version: number }>(sql`
       SELECT f.state,f.version,i.asset_id,i.observed_asset_version FROM findings f JOIN audit_items i ON i.id = f.item_id
       WHERE f.id = ${id} FOR UPDATE OF f
@@ -183,6 +226,7 @@ export function closeAudit(options: Mutation, id: string, expectedVersion: numbe
     const { rows: findings } = await tx.execute<{ id: string; item_id: string; kind: string; state: string; decision_reason: string | null }>(sql`
       SELECT id,item_id,kind,state,decision_reason FROM findings WHERE cycle_id = ${id} AND state <> 'superseded' ORDER BY item_id,id
     `);
+    if (findings.some(f => f.kind === "reversal" && f.state === "dismissed")) throw conflict("A manager rejected the reversal. Reinspect the item before closing.");
     if (findings.some((finding) => finding.state === "pending")) throw conflict("Resolve all discrepancies before closing.");
     const assets: LockedAsset[] = [];
     for (const item of items) assets.push(await lockAsset(context, item.asset_id));

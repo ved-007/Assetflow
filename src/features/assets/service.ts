@@ -5,7 +5,7 @@ import type { Actor } from "@/server/auth/actor";
 import { localDate } from "@/server/clock";
 import { assertVersion, missing, pgCode, recordEvent, runCommand, type CommandContext } from "@/server/db/commands";
 import { ensureNoActiveRepair } from "@/features/maintenance/availability";
-import { reconcileLoss } from "./loss";
+import { expireRequests, reconcileLoss } from "./loss";
 import { HttpError } from "@/server/http";
 import type { FieldDefinition } from "@/features/organization/schema";
 import { assetForm, assetPatch, lifecycleForm, validateCustomValues } from "./schema";
@@ -19,11 +19,13 @@ export type LockedAsset = {
   id: string; tag: string; name: string; category_id: string; home_department_id: string | null;
   lifecycle: "lost" | "retired" | "disposed" | null; bookable: boolean; version: number;
   condition: string; location: string; custom_values: Record<string, string | number | boolean>; custom_definition_version: number;
+  service_due_on: string | null; retire_on: string | null;
 };
 
 export async function lockAsset(context: CommandContext, id: string) {
   const { rows: [asset] } = await context.tx.execute<LockedAsset>(sql`
-    SELECT id,tag,name,category_id,home_department_id,lifecycle,bookable,version,condition,location,custom_values,custom_definition_version
+    SELECT id,tag,name,category_id,home_department_id,lifecycle,bookable,version,condition,location,custom_values,custom_definition_version,
+      service_due_on::text,retire_on::text
     FROM assets WHERE id = ${id} FOR UPDATE
   `);
   if (!asset) missing("asset");
@@ -49,6 +51,7 @@ export async function saveAsset(options: Mutation, input: AssetInput, id?: strin
         if (previous.bookable !== input.bookable && id) {
           await ensureNoActiveRepair(tx, id);
           const current = await activity(context, id);
+          if (input.bookable) await expireRequests(context, previous, "This resource now uses bookings.");
           if (current.custody || current.reservations) throw conflict("End active custody and reservations before changing management mode.");
         }
       }
@@ -98,11 +101,34 @@ export async function saveAsset(options: Mutation, input: AssetInput, id?: strin
           ${definitionVersion},${input.serviceDueOn},${input.retireOn},${now},${now})
         RETURNING id,tag,version
       `);
+      let previousCategory: string | null = null;
+      let previousDepartment: string | null = null;
+      if (previous) {
+        previousCategory = (await tx.execute<{ name: string }>(sql`SELECT name FROM categories WHERE id = ${previous.category_id}`)).rows[0]?.name ?? null;
+        if (previous.home_department_id) {
+          previousDepartment = (await tx.execute<{ name: string }>(sql`SELECT name FROM departments WHERE id = ${previous.home_department_id}`)).rows[0]?.name ?? null;
+        }
+      }
       await recordEvent(context, { action: previous ? "asset.updated" : "asset.registered",
         entityType: "asset", entityId: saved.id, label: `${tag} · ${input.name}`, departmentId: input.departmentId,
-        changes: { name: input.name, category: category.name, categoryId: input.categoryId, department,
+        changes: {
+          name: input.name, category: category.name, categoryId: input.categoryId, department,
           departmentId: input.departmentId, location: input.location, condition: input.condition,
-          acquiredOn: input.acquiredOn, bookable: input.bookable, definitionVersion } });
+          acquiredOn: input.acquiredOn, bookable: input.bookable,
+          serviceDueOn: input.serviceDueOn, retireOn: input.retireOn, definitionVersion,
+          ...(previous ? {
+            before: {
+              name: previous.name, category: previousCategory, department: previousDepartment,
+              location: previous.location, condition: previous.condition, bookable: previous.bookable,
+              serviceDueOn: previous.service_due_on, retireOn: previous.retire_on,
+            },
+            after: {
+              name: input.name, category: category.name, department,
+              location: input.location, condition: input.condition, bookable: input.bookable,
+              serviceDueOn: input.serviceDueOn, retireOn: input.retireOn,
+            },
+          } : {}),
+        } });
       return saved;
     });
   } catch (error) {
@@ -131,20 +157,24 @@ export async function transitionAsset(options: Mutation, id: string, input: z.in
       lifecycle = null;
     } else if (input.action === "retire") {
       if (asset.lifecycle || custody || reservations) throw conflict("Retire an asset after clearing its active custody and reservations.");
+      await expireRequests(context, asset, "This asset was retired.");
       lifecycle = "retired";
     } else {
       if (asset.lifecycle !== "retired") throw conflict("Retire the asset before disposal.");
       if (!input.confirm || !input.date || input.date > localDate(now, actor.timezone)) throw invalid("Confirm disposal with a valid date and reason.");
       lifecycle = "disposed";
     }
+    const retiredOn = input.action === "retire" ? localDate(now, actor.timezone) : asset.retire_on;
     const { rows: [saved] } = await tx.execute<{ id: string; tag: string; version: number }>(sql`
-      UPDATE assets SET lifecycle = ${lifecycle}, retire_on = CASE WHEN ${input.action} = 'retire' THEN
-        ${localDate(now, actor.timezone)}::date ELSE retire_on END, version = version + 1, updated_at = ${now}
+      UPDATE assets SET lifecycle = ${lifecycle}, retire_on = ${retiredOn}::date, version = version + 1, updated_at = ${now}
       WHERE id = ${id} RETURNING id,tag,version
     `);
     await recordEvent(context, { action: `asset.${input.action}`, entityType: "asset", entityId: id,
       label: `${asset.tag} · ${asset.name}`, departmentId: asset.home_department_id,
-      changes: { before: asset.lifecycle, after: lifecycle, reason: input.reason, evidence: input.evidence, date: input.date } });
+      changes: {
+        before: asset.lifecycle, after: lifecycle, reason: input.reason, evidence: input.evidence, date: input.date,
+        ...(input.action === "retire" ? { beforeRetireOn: asset.retire_on, retireOn: retiredOn } : {}),
+      } });
     return saved;
   });
 }

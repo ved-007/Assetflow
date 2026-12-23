@@ -1,6 +1,10 @@
 .git
 .next
 .assetflow
+.vercel
+output
+tmp
+*.tsbuildinfo
 .env*
 node_modules
 playwright-report

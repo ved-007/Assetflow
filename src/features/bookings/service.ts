@@ -1,4 +1,5 @@
 import "server-only";
+import { bookingNotice } from "./reminders";
 import { sql } from "drizzle-orm";
 import type { z } from "zod";
 import { lockAsset, type LockedAsset } from "@/features/assets/service";
@@ -97,8 +98,9 @@ async function bookingEvent(context: CommandContext, asset: LockedAsset, row: Bo
   const { tx, now, actor } = context;
   const eventId = await recordEvent(context, { action: `booking.${action}`, entityType: "booking", entityId: row.id,
     label: `${asset.tag} · ${asset.name}`, departmentId: row.department_id ?? asset.home_department_id, changes });
-  await notify(tx, actor.workspaceId, now, [row.organizer_id], { eventId, kind: "booking", title: `${asset.name} booking ${action}`,
-    message: `${asset.tag} · ${asset.name}`, href: `/bookings?asset=${asset.id}` });
+  const soon = action !== "cancelled" && new Date(row.starts_at).getTime() - now.getTime() <= 900_000;
+  await notify(tx, actor.workspaceId, now, [row.organizer_id], { eventId, kind: "booking", title: `${asset.name} booking ${action}${soon ? " · Starts soon" : ""}`,
+    ...bookingNotice(asset.id, row.id, row.starts_at, row.ends_at, actor.timezone) });
 }
 
 export async function reserve(options: BookingMutation, input: z.infer<typeof reserveSchema>) {

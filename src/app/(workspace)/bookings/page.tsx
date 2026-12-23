@@ -32,7 +32,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       <span className="status-pill"><Clock3 size={14} aria-hidden="true" /> {timezone}</span></header>
     <form className="catalog-filter" action="/bookings">
       <label>Resource<select name="asset" defaultValue={resource?.id ?? ""}>
-        <option value="">Choose a resource</option>{data.resources.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.tag}</option>)}
+        <option value="">Choose a resource</option>{data.resources.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.tag}{item.unavailable && " · Under maintenance"}</option>)}
       </select></label>
       <label>Local date<input type="date" name="date" defaultValue={date} required /></label>
       <input type="hidden" name="view" value={parsed.data.view} />
@@ -55,7 +55,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
               <Link href={planUrl({ view: "day" })} aria-current={days === 1 ? "page" : undefined}>Day</Link>
               <Link href={planUrl({ view: "week" })} aria-current={days === 7 ? "page" : undefined}>Week</Link>
             </nav>
-            <div className="calendar-grid" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${days},minmax(64px,1fr))` }}>
+            <div className="calendar-grid" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${days},minmax(112px,1fr))` }}>
               {Array.from({ length: days }, (_, index) => {
                 const day = addLocalDays(date, index);
                 const range = dayRange(day, timezone);
@@ -63,11 +63,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
                 const end = Date.parse(range.end);
                 return <div className="calendar-day" key={day}><strong>{new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`))}</strong>
                   <div className="calendar-column">
-                    {[0, 6, 12, 18].map((hour) => <span key={hour} className="calendar-hour" style={{ top: `${hour / 24 * 100}%` }}>{String(hour).padStart(2, "0")}:00</span>)}
                     {slots.filter((slot) => slot.state !== "Cancelled" && Date.parse(slot.startsAt) < end && Date.parse(slot.endsAt) > start).map((slot) => {
-                      const top = (Math.max(start, Date.parse(slot.startsAt)) - start) / (end - start);
-                      const position = (Math.min(end, Date.parse(slot.endsAt)) - start) / (end - start);
-                      return <div className="calendar-block" style={{ top: `${top * 100}%`, minHeight: `${(position - top) * 100}%` }} key={slot.id}>
+                      return <div className="calendar-block" key={slot.id}>
                         {gridDescription(slot, timezone)}{days === 1 ? ` · ${slot.label}` : ""}
                       </div>;
                     })}
@@ -78,17 +75,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           </section>}
           <section className="operations-panel booking-agenda">
             <header className="section-bar"><h2>{parsed.data.active ? "Active bookings" : "Slot list"}</h2></header>
-            {slots.length ? <ul className="request-list">{slots.map((slot) => <li key={slot.id}>
+            {slots.length ? <ul className="request-list">{slots.map((slot) => <li id={`booking-${slot.id}`} key={slot.id}>
               <BookingBadge slot={slot} /><h3>{slot.name}</h3>
               <p>{localTime(slot.startsAt, timezone).date} · {gridDescription(slot, timezone)} · {slot.label}</p>
               {slot.manageable && resource && !parsed.data.active && <ManageBooking slot={slot} resource={resource} day={date} timezone={timezone} />}
             </li>)}</ul> : <div className="empty-state"><p>No bookings in this view.</p></div>}
           </section>
         </div>
-        {resource && !parsed.data.active && <section className="guided-panel booking-form-panel"><h2>Book {resource.name}</h2>
+        {resource?.unavailable && !parsed.data.active && <section className="guided-panel"><h2>Under maintenance</h2><p>Choose another resource while {resource.name} is being repaired.</p></section>}
+        {resource && !resource.unavailable && !parsed.data.active && <section className="guided-panel booking-form-panel"><h2>Book {resource.name}</h2>
           {available && <p className="page-intro">Next free {localTime(available.start, timezone).time}–{localTime(available.end, timezone).time} on {localTime(available.start, timezone).date}.</p>}
+          {actor.role === "head" && !data.appointed && <p>Ask an Admin to appoint you as department head to book for your team.</p>}
           <BookingForm key={`${resource.id}-${date}`} resource={resource} day={date} available={available} timezone={timezone}
-            department={actor.role === "head" ? actor.departmentId : null} />
+            department={data.appointed ? actor.departmentId : null} />
         </section>}
       </div>}
     <p className="catalog-footer"><small>Last refreshed <time dateTime={data.refreshedAt}>

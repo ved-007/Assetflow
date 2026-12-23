@@ -27,13 +27,13 @@ export function POST(request: NextRequest, context: Context) {
       throw new HttpError(404, "NOT_FOUND", "That account action is unavailable.");
     }
     const data = await parseBody(request, authForms[path]);
-    if (!config().MAIL_ENABLED && (path === "sign-up/email" || path === "request-password-reset")) {
+    if (!config().MAIL_ENABLED && (path === "sign-up/email" || path === "send-verification-email" || path === "request-password-reset")) {
       throw new HttpError(503, "MAIL_UNAVAILABLE", "Account email is unavailable. Contact your administrator.");
     }
     if (path === "sign-up/email" && "email" in data && !allowsEnrollment(data.email)) {
       throw new HttpError(403, "ENROLLMENT_RESTRICTED", "Use an email address from your organization.");
     }
-    if (path === "sign-up/email") Object.assign(data, { callbackURL: "/login?verified=1" });
+    if (path === "sign-up/email" || path === "send-verification-email") Object.assign(data, { callbackURL: "/login?verified=1" });
     if (path === "request-password-reset") Object.assign(data, { redirectTo: "/reset-password" });
     const headers = new Headers(request.headers);
     headers.delete("content-length");

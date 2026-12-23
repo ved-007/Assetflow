@@ -8,8 +8,17 @@ import { handle, parseBody } from "@/server/http";
 export function GET(request: Request) {
   return handle(async () => {
     const actor = await requireApiActor();
-    const item = new URL(request.url).searchParams.get("item");
-    return Response.json(await custodyData(actor, { item: item ? recordId(item) : undefined }), privateRead);
+    const params = new URL(request.url).searchParams;
+    const item = params.get("item");
+    const limitParam = params.get("limit");
+    const parsedLimit = limitParam ? Number(limitParam) : undefined;
+    return Response.json(await custodyData(actor, {
+      item: item ? recordId(item) : undefined,
+      assetQ: params.get("assetQ") ?? undefined,
+      requestCursor: params.get("requestCursor") ?? undefined,
+      returnsCursor: params.get("returnsCursor") ?? undefined,
+      limit: parsedLimit && Number.isInteger(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 100 ? parsedLimit : undefined,
+    }), privateRead);
   });
 }
 

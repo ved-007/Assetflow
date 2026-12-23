@@ -30,9 +30,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     <section className="operations-panel">
       {data.rows.length ? <ol className="event-feed">{data.rows.map((entry) => <li key={entry.id}>
         <span className="specimen-icon"><History size={16} aria-hidden="true" /></span>
-        <div><h2>{entry.entity_label}</h2><p><strong>{entry.actor_label}</strong> · <span className="event-action">{entry.action.replaceAll("."," · ").replaceAll("_"," ")}</span></p>
+        <div><h2>{entry.href ? <Link href={entry.href}>{entry.entity_label}</Link> : entry.entity_label}</h2>
+          <p>{entry.summary ?? <><strong>{entry.actor_label}</strong> · <span className="event-action">{entry.action.replaceAll("."," · ").replaceAll("_"," ")}</span></>}</p>
           {entry.details.length > 0 && <details><summary>Change details</summary><dl>{entry.details.map(({ key,value }) =>
-            <div key={key}><dt>{key.replace(/([a-z])([A-Z])/g,"$1 $2")}</dt><dd>{value}</dd></div>)}</dl></details>}</div>
+            <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl></details>}</div>
         <time dateTime={entry.time}>{date.format(new Date(entry.time))}</time>
       </li>)}</ol> : <div className="empty-state"><History size={23} aria-hidden="true" /><h2>No activity found</h2><p>Visible changes will appear here.</p>
         {area && <Link className="button secondary" href="/activity">Clear filters</Link>}</div>}

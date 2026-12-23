@@ -1,4 +1,5 @@
 import "server-only";
+import { liveDepartment } from "@/features/custody/department";
 import { sql } from "drizzle-orm";
 import type { Actor } from "@/server/auth/actor";
 import { systemClock, type Clock } from "@/server/clock";
@@ -14,6 +15,7 @@ import { visibleState, type AssetState } from "./status";
 export type AssetListRow = {
   id: string; tag: string; name: string; category: string; department: string | null;
   location: string; condition: string; status: AssetState; holder: string | null; next_booking: string | null;
+  bookable: boolean; current_holder: boolean;
 };
 export type AssetDetail = AssetListRow & {
   category_id: string; home_department_id: string | null; serial: string | null; version: number; bookable: boolean;
@@ -26,11 +28,12 @@ export type AssetFile = { id: string; filename: string; mime: string; size_bytes
 function source(actor: Actor, now: Date) {
   const managerView = actor.role === "admin" || actor.role === "manager";
   const headScope = actor.role === "head" && actor.departmentId ? sql`
-    (a.home_department_id = ${actor.departmentId} OR x.snapshot_department_id = ${actor.departmentId})
+    (a.home_department_id = ${actor.departmentId} OR ${liveDepartment} = ${actor.departmentId})
   ` : sql`false`;
   const contextualHolder = sql`(${managerView} OR ${headScope} OR x.holder_member_id = ${actor.id})`;
   const summary = sql`
-    a.id,a.tag,a.name,c.name AS category,d.name AS department,a.location,a.condition,
+    a.id,a.tag,a.name,c.name AS category,d.name AS department,a.location,a.condition,a.bookable,
+    coalesce(x.holder_member_id = ${actor.id}, false) AS current_holder,
     CASE WHEN ${contextualHolder} THEN x.snapshot_holder ELSE NULL END AS holder,
     ${visibleState(now, activeRepair(sql`a.id`))} AS status,
     (
@@ -73,7 +76,7 @@ async function scopedList(tx: WorkspaceTransaction, actor: Actor, filters: Asset
           OR position(${search} IN coalesce(lower(a.serial),'')) > 0)
         AND (${filters.category ?? null}::uuid IS NULL OR a.category_id = ${filters.category ?? null})
         AND (${filters.department ?? null}::uuid IS NULL OR a.home_department_id = ${filters.department ?? null}
-          OR x.snapshot_department_id = ${filters.department ?? null})
+          OR ${liveDepartment} = ${filters.department ?? null})
         AND (${!filters.location} OR position(lower(${filters.location ?? ""}) IN lower(a.location)) > 0)
     )
     SELECT *, ${sort} AS sort_key FROM scoped_assets

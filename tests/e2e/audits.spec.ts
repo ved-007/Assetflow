@@ -73,7 +73,17 @@ test("audit snapshot requires fresh evidence, applies confirmed loss once, and l
     expect(stale.status(), await stale.text()).toBe(409);
     expect((await stale.json()).error.code).toBe("AUDIT_REINSPECTION_REQUIRED");
     await change(page, "Raj Mehta");
-    const reinspected = await observe(2);
+    const reversal = await command(page.request, `audits/${cycle}/items/${laptop}`, {
+      observed: "verified", observedLocation: first.items[0].expected_location, expectedVersion: 2,
+    }, "PUT");
+    expect(reversal.status(), await reversal.text()).toBe(200);
+    await change(page, "Samira Sen");
+    const history = await data();
+    expect(history.items[0].revisions[0].reviews[0]).toMatchObject({ kind: "missing", state: "confirmed" });
+    expect(history.findings[0]).toMatchObject({ kind: "reversal", state: "pending" });
+    expect((await close()).status()).toBe(409);
+    await change(page, "Raj Mehta");
+    const reinspected = await observe(3);
     expect(reinspected.status(), await reinspected.text()).toBe(200);
     await change(page, "Dev Iyer");
     report = await data();

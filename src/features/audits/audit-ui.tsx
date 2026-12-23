@@ -36,7 +36,7 @@ export function CycleEditor({ departments, locations, members, today }: { depart
             {locations.map((item) => <option key={item.name}>{item.name}</option>)}</select></label>}</div>
       <div className="form-grid"><label>Opening date<input name="opensOn" type="date" min={today} defaultValue={today} required /></label>
         <label>Closing target<input name="closesOn" type="date" min={today} defaultValue={today} required /></label></div>
-      <fieldset className="auditor-picker"><legend>Auditors</legend>{members.map(({ id, name }) =>
+      <fieldset className="auditor-picker"><legend>Auditors</legend><p>Leave at least one Asset Manager off the team for independent review.</p>{members.map(({ id, name }) =>
         <label key={id} className="check-label"><input type="checkbox" name="auditors" value={id} /> {name}</label>)}</fieldset>
       {command.error && <p className="notice danger" role="alert">{command.error}</p>}
       <button className="button primary" type="submit" disabled={command.isPending}>{command.isPending ? "Scheduling…" : "Schedule audit"}</button>
@@ -47,7 +47,7 @@ export function CycleEditor({ departments, locations, members, today }: { depart
 export function ObservationEditor({ item, cycle }: { item: AuditItem; cycle: AuditCycle; }) {
   const [open, setOpen] = useState(false);
   const [observed, setObserved] = useState(item.observed ?? "verified");
-  const [evidenceId, setEvidenceId] = useState<string | null>(item.attachment_id);
+  const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const router = useRouter();
   const command = useCommand();
   const upload = useCommand();
@@ -57,7 +57,7 @@ export function ObservationEditor({ item, cycle }: { item: AuditItem; cycle: Aud
     const file = data.get("evidence");
     const attachment = file instanceof File && file.size > 0 ? file : null;
     let id = evidenceId;
-    if (attachment && evidenceId === item.attachment_id) {
+    if (attachment && !evidenceId) {
       const body = new FormData();
       body.set("assetId", item.asset_id);
       body.set("purpose","audit");
@@ -73,14 +73,14 @@ export function ObservationEditor({ item, cycle }: { item: AuditItem; cycle: Aud
     });
     if (result) { setOpen(false); router.refresh(); }
   }
-  return <Modal label="Record observation" description={`${item.expected_tag} · ${item.expected_name}`} open={open} onOpenChange={setOpen}
+  return <Modal label="Record observation" description={`${item.expected_tag} · ${item.expected_name}`} open={open} onOpenChange={value => { setOpen(value); setEvidenceId(null); }}
     trigger={<button type="button" className="button secondary"><ClipboardCheck size={16} />{item.stale ? "Reinspect" : "Record check"}</button>}>
     <form className="form-stack" onSubmit={submit}>
       <label>Observation<select value={observed} onChange={(event) => setObserved(event.target.value as typeof observed)}>
         {observations.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}</select></label>
       {observed !== "missing" && <label>Observed location<input name="location" defaultValue={item.observed_location ?? item.expected_location} required maxLength={120} /></label>}
       <label>Notes<textarea name="notes" required={observed !== "verified"} defaultValue={item.notes ?? ""} maxLength={2000} /></label>
-      <label>Optional evidence<input type="file" name="evidence" accept="image/jpeg,image/png,image/webp,application/pdf" /></label>
+      <label>Optional evidence<input type="file" name="evidence" onChange={() => setEvidenceId(null)} accept="image/jpeg,image/png,image/webp,application/pdf" /></label>
       {(upload.error || command.error) && <p className="notice danger" role="alert">{upload.error || command.error}</p>}
       <button className="button primary" type="submit" disabled={upload.isPending || command.isPending}>{upload.isPending || command.isPending ? "Saving…" : "Save observation"}</button>
     </form>
@@ -131,4 +131,23 @@ export function CloseAudit({ cycle, correcting = false }: { cycle: AuditCycle; c
       <button className="button primary" type="submit" disabled={command.isPending}>{command.isPending ? "Saving…" : title}</button>
     </form>
   </Modal>;
+}
+
+export function ReplaceAuditor({ cycle, current, choices }: { cycle: AuditCycle; current: Option[]; choices: Option[] }) {
+  const command = useCommand();
+  const router = useRouter();
+  return <details className="guided-panel"><summary>Replace an auditor</summary>
+    <form className="form-stack" onSubmit={async event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      if (await command.submit(`/api/v1/audits/${cycle.id}`, "PATCH", { expectedVersion: cycle.version, from: form.get("from"), to: form.get("to") })) router.refresh();
+    }}>
+      <label>Current auditor<select name="from">{current.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+      <label>Replacement<select name="to" required defaultValue=""><option value="">Choose a member</option>
+        {choices.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+      <p>Previous observations are retained. Anyone assigned to this cycle stays ineligible to review findings.</p>
+      {command.error && <p role="alert">{command.error}</p>}
+      <button className="button secondary" disabled={command.isPending}>Save replacement</button>
+    </form>
+  </details>;
 }

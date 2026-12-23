@@ -13,6 +13,11 @@ async function lockDirectory({ tx, actor }: CommandContext) {
   await tx.execute(sql`SELECT id FROM workspaces WHERE id = ${actor.workspaceId} FOR UPDATE`);
 }
 
+async function departmentName(tx: CommandContext["tx"], id: string | null) {
+  if (!id) return null;
+  return (await tx.execute<{ name: string }>(sql`SELECT name FROM departments WHERE id = ${id}`)).rows[0]?.name;
+}
+
 async function activeDepartment({ tx }: CommandContext, id: string | null) {
   if (!id) return;
   const result = await tx.execute(sql`SELECT id FROM departments WHERE id = ${id} AND active`);
@@ -28,10 +33,16 @@ export async function saveDepartment(options: MutationOptions, input: Department
     return await runCommand({ ...options, command: "department.save", input: { id, ...input }, roles: ["admin"] }, async (context) => {
       const { tx, actor, now } = context;
       await lockDirectory(context);
+      const describe = async (name: string, active: boolean, parent: string | null, head: string | null) => ({
+        name, active, parent: await departmentName(tx, parent),
+        head: head ? (await tx.execute(sql`SELECT display_name FROM memberships WHERE id = ${head}`)).rows[0]?.display_name : null,
+      });
+      let before;
       if (id) {
-        const { rows: [previous] } = await tx.execute<{ version: number }>(sql`SELECT version FROM departments WHERE id = ${id}`);
+        const { rows: [previous] } = await tx.execute<{ version: number; name: string; active: boolean; parent_id: string | null; head_id: string | null }>(sql`SELECT * FROM departments WHERE id = ${id}`);
         if (!previous) missing("department");
         assertVersion("expectedVersion" in input ? input.expectedVersion : 0, previous.version);
+        before = await describe(previous.name, previous.active, previous.parent_id, previous.head_id);
       }
       await activeDepartment(context, input.parentId);
       if (input.parentId && id) {
@@ -69,7 +80,7 @@ export async function saveDepartment(options: MutationOptions, input: Department
         VALUES (${actor.workspaceId},${input.name},${input.parentId},${input.active},${now},${now}) RETURNING id, version
       `);
       await recordEvent(context, { action: id ? "department.updated" : "department.created", entityType: "department",
-        entityId: saved.id, label: input.name, departmentId: saved.id, changes: { active: input.active } });
+        entityId: saved.id, label: input.name, departmentId: saved.id, changes: { before, after: await describe(input.name, input.active, input.parentId, input.headId) } });
       return saved;
     });
   } catch (error) {
@@ -87,6 +98,13 @@ export async function saveCategory(options: MutationOptions, input: CategoryInpu
         const { rows: [previous] } = await tx.execute<{ version: number }>(sql`SELECT version FROM categories WHERE id = ${id}`);
         if (!previous) missing("category");
         assertVersion("expectedVersion" in input ? input.expectedVersion : 0, previous.version);
+        const incompatible = await tx.execute(sql`
+          SELECT 1 FROM categories c, jsonb_array_elements(c.definitions) old_field
+          WHERE c.id = ${id} AND EXISTS (SELECT 1 FROM assets WHERE category_id = c.id)
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${JSON.stringify(input.definitions)}::jsonb) new_field
+              WHERE new_field->>'key' = old_field->>'key' AND new_field->>'type' = old_field->>'type'
+                AND (new_field->'choices') @> (old_field->'choices')) LIMIT 1`);
+        if (incompatible.rows.length) throw conflict("Assets use these fields. Keep existing keys, types and choices. You can rename a label or add a field.");
         if (!input.active) {
           const { rows } = await tx.execute(sql`
             SELECT id FROM assets WHERE category_id = ${id} AND lifecycle IS DISTINCT FROM 'disposed' LIMIT 1
@@ -152,27 +170,51 @@ export async function updateMember(options: MutationOptions, id: string, input: 
       const { rows } = await tx.execute(sql`SELECT id FROM departments WHERE head_id = ${id} LIMIT 1`);
       if (rows.length) throw conflict("Appoint a new department head before changing this member’s responsibility.");
     }
+    if (previous.role === "manager" && previous.active && (input.role !== "manager" || !input.active)) {
+      const blockers = await tx.execute(sql`SELECT c.id FROM audit_cycles c WHERE c.state <> 'closed' AND NOT EXISTS (
+        SELECT 1 FROM memberships m WHERE m.active AND m.role = 'manager' AND m.id <> ${id}
+          AND NOT EXISTS (SELECT 1 FROM audit_assignees aa WHERE aa.cycle_id = c.id AND aa.member_id = m.id)) LIMIT 1`);
+      if (blockers.rows.length) throw conflict("Appoint an independent Asset Manager for ongoing audits first.");
+      const pending = await tx.execute(sql`SELECT r.id FROM repairs r WHERE r.state = 'pending' AND NOT EXISTS (
+        SELECT 1 FROM memberships m WHERE m.active AND m.role = 'manager' AND m.id NOT IN (${id},r.reporter_id)) LIMIT 1`);
+      if (pending.rows.length) throw conflict("Keep another Asset Manager available to review pending repairs.");
+    }
     if (!input.active) {
-      const { rows } = await tx.execute(sql`
-        SELECT EXISTS(SELECT id FROM assignments WHERE holder_member_id = ${id} AND ended_at IS NULL)
-          OR EXISTS(SELECT id FROM bookings WHERE organizer_id = ${id} AND cancelled_at IS NULL AND ends_at > ${now})
-          OR EXISTS(SELECT id FROM repairs WHERE technician_id = ${id} AND state IN ('assigned','in_progress'))
-          OR EXISTS(SELECT aa.id FROM audit_assignees aa JOIN audit_cycles c ON c.id = aa.cycle_id
-            WHERE aa.member_id = ${id} AND c.state <> 'closed') AS in_use
-      `);
-      if (rows[0].in_use) throw conflict("Reassign this member’s active custody or bookings before deactivating them.");
+      const { rows: [checks] } = await tx.execute(sql`
+        SELECT EXISTS(SELECT 1 FROM assignments WHERE holder_member_id = ${id} AND ended_at IS NULL) AS custody,
+          EXISTS(SELECT 1 FROM bookings WHERE organizer_id = ${id} AND cancelled_at IS NULL AND ends_at > ${now}) AS bookings,
+          EXISTS(SELECT 1 FROM repairs WHERE technician_id = ${id} AND state IN ('assigned','in_progress')) AS maintenance,
+          EXISTS(SELECT 1 FROM audit_assignees aa JOIN audit_cycles c ON c.id = aa.cycle_id
+            WHERE aa.active AND aa.member_id = ${id} AND c.state <> 'closed') AS audits`);
+      const blockers = Object.keys(checks).filter(key => checks[key]);
+      if (blockers.length) throw new HttpError(409, "DIRECTORY_CONFLICT", "Reassign or finish this member’s work first.", { blockers });
     }
     const { rows: [saved] } = await tx.execute<{ id: string; version: number }>(sql`
       UPDATE memberships SET display_name = ${input.displayName}, department_id = ${input.departmentId}, role = ${input.role},
         active = ${input.active}, version = version + 1, updated_at = ${now}
       WHERE id = ${id} RETURNING id,version
     `);
+    if (input.appointHead) {
+      if (!input.active || input.role !== "head" || !input.departmentId) throw invalid("Choose an active Head and department.");
+      const appointment = await tx.execute(sql`UPDATE departments SET head_id = ${id}, version = version + 1, updated_at = ${now}
+        WHERE id = ${input.departmentId} AND active AND head_id IS NOT DISTINCT FROM ${input.previousHeadId}::uuid RETURNING id`);
+      if (!appointment.rows.length) throw conflict("The department head changed. Refresh before replacing them.");
+      await recordEvent(context, { action: "department.head_appointed", entityType: "department", entityId: input.departmentId,
+        label: (await departmentName(tx, input.departmentId))!, departmentId: input.departmentId,
+        changes: { before: input.previousHeadId, after: input.displayName } });
+    }
+    if (previous.department_id !== input.departmentId || !input.active) {
+      // Changed participants require a manager to verify eligibility again.
+      await tx.execute(sql`UPDATE custody_requests r SET review_department_id = NULL, updated_at = ${now}, version = version + 1
+        WHERE state = 'requested' AND (target_member_id = ${id} OR EXISTS (
+          SELECT 1 FROM assignments x WHERE x.id = r.source_assignment_id AND x.holder_member_id = ${id}))`);
+    }
     if (!input.active && previous.user_id) {
       await tx.execute(sql`DELETE FROM auth_sessions WHERE "userId" = ${previous.user_id}`);
     }
     await recordEvent(context, { action: previous.role === input.role ? "member.updated" : "member.role_changed", entityType: "member",
       entityId: id, label: input.displayName, departmentId: input.departmentId,
-      changes: { before: { role: previous.role, active: previous.active }, after: { role: input.role, active: input.active } } });
+      changes: { before: { department: await departmentName(tx, previous.department_id), role: previous.role, active: previous.active }, after: { department: await departmentName(tx, input.departmentId), role: input.role, active: input.active } } });
     return saved;
   });
 }

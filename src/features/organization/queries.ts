@@ -72,8 +72,9 @@ export async function scopedCatalogOptions(tx: WorkspaceTransaction) {
 export async function directoryHeads(actor: Actor) {
   if (actor.role !== "admin") forbidden();
   return withWorkspace(database(), actor.workspaceId, async (tx) => {
-    const { rows } = await tx.execute<{ id: string; name: string; departmentId: string }>(sql`
-      SELECT id, display_name AS name, department_id AS "departmentId"
+    const { rows } = await tx.execute<{ id: string; name: string; departmentId: string; appointed: boolean }>(sql`
+      SELECT id, display_name AS name, department_id AS "departmentId",
+        EXISTS (SELECT 1 FROM departments d WHERE d.head_id = memberships.id AND d.active) AS appointed
       FROM memberships WHERE active AND role = 'head' AND department_id IS NOT NULL ORDER BY lower(display_name),id
     `);
     return rows;

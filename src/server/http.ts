@@ -59,7 +59,7 @@ export function safeEquals(left: string, right: string) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function safeDestination(value: string | undefined | null, fallback = "/workspace") {
+export function safeDestination(value: string | undefined | null, fallback = "/dashboard") {
   if (!value || !/^\/(?!\/)[^\\\u0000-\u0020]*$/.test(value)) return fallback;
   const base = "https://assetflow.invalid";
   const target = new URL(value, base);

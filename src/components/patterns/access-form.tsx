@@ -7,7 +7,7 @@ import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
 
 type Mode = "login" | "signup" | "forgot" | "reset";
-type Props = { mode: Mode; destination?: string; verified?: boolean; token?: string; enrollment?: boolean; emailEnabled?: boolean };
+type Props = { mode: Mode; destination?: string; verificationError?: boolean; verified?: boolean; token?: string; enrollment?: boolean; emailEnabled?: boolean };
 const forms = {
   login: { title: "Sign in", intro: "Enter your workspace account details.", button: "Sign in", endpoint: "sign-in/email" },
   signup: { title: "Create an account", intro: "New accounts start with Employee access. Use your organization’s email address.", button: "Create account", endpoint: "sign-up/email" },
@@ -15,11 +15,11 @@ const forms = {
   reset: { title: "Set a new password", intro: "Use at least 12 characters.", button: "Save password", endpoint: "reset-password" },
 } as const;
 
-export function AccessForm({ mode, destination = "/workspace", verified, token, enrollment = false, emailEnabled = false }: Props) {
+export function AccessForm({ mode, destination = "/dashboard", verificationError, verified, token, enrollment = false, emailEnabled = false }: Props) {
   const [reveal, setReveal] = useState(false);
   const hydrated = useHydrated();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(verificationError ? "This verification link is invalid or expired. Request a new link." : "");
   const [notice, setNotice] = useState(verified ? "Email verified. You can sign in." : "");
   const info = forms[mode];
   const hasPassword = mode !== "forgot";
@@ -30,10 +30,15 @@ export function AccessForm({ mode, destination = "/workspace", verified, token, 
     setBusy(true);
     setError("");
     setNotice("");
+    const resend = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "resend";
     const data = Object.fromEntries(new FormData(event.currentTarget));
+    if (resend) {
+      delete data.password;
+      if (!event.currentTarget.querySelector<HTMLInputElement>("[name=email]")?.reportValidity()) { setBusy(false); return; }
+    }
     if (mode === "reset") data.token = token ?? "";
     try {
-      const response = await sendRequest(`/api/v1/auth/${info.endpoint}`, {
+      const response = await sendRequest(`/api/v1/auth/${resend ? "send-verification-email" : info.endpoint}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
       });
       const result = await response.json();
@@ -41,6 +46,7 @@ export function AccessForm({ mode, destination = "/workspace", verified, token, 
         setError(result.error?.message ?? result.message ?? "We couldn’t complete that action. Try again.");
         return;
       }
+      if (resend) { setNotice("If your account needs verification, check your inbox for a new link."); return; }
       if (mode === "login") window.location.assign(destination);
       if (mode === "signup") setNotice("Check your inbox for a verification link, then sign in.");
       if (mode === "forgot") setNotice(result.message);
@@ -73,6 +79,7 @@ export function AccessForm({ mode, destination = "/workspace", verified, token, 
           </div>
         </div>}
         <button className="button primary" type="submit" disabled={!hydrated || busy}>{busy ? "Please wait…" : info.button}<ArrowRight size={16} aria-hidden="true" /></button>
+        {mode === "login" && emailEnabled && <button className="button secondary" type="submit" disabled={!hydrated || busy} value="resend" formNoValidate>Resend verification email</button>}
       </form>}
     {mode === "login" ? <>
       {enrollment && <p className="access-links">New to AssetFlow? <Link href="/signup">Create an account</Link></p>}

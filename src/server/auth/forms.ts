@@ -8,6 +8,7 @@ export const authForms = {
   "sign-up/email": z.strictObject({ name: z.string().trim().min(2).max(100), email, password }),
   "request-password-reset": z.strictObject({ email }),
   "reset-password": z.strictObject({ newPassword: password, token: z.string().min(8).max(250) }),
+  "send-verification-email": z.strictObject({ email }),
   "sign-out": z.strictObject({}),
 };
 
