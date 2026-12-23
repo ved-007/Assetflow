@@ -31,7 +31,7 @@ export default async function Page() {
   const singleCycleId = findingCycles.size === 1 ? data.pendingReviews.findings[0]?.cycle_id : null;
   const attention = [
     { label: "Overdue returns", value: counts.overdue, href: "/custody?due=overdue", icon: TriangleAlert },
-    { label: "Decisions for you ? Equipment requests", value: counts.decisions, href: "/custody?review=1", icon: ClipboardCheck },
+    { label: "Decisions for you · Equipment requests", value: counts.decisions, href: "/custody?review=1", icon: ClipboardCheck },
     ...(actor.role === "manager" ? [
       {
         label: "Repairs to review",
