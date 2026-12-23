@@ -85,7 +85,7 @@ jobs:
           docker run --detach --name assetflow-upload-scanner \
             --publish 127.0.0.1:3310:3310 \
             --env CLAMAV_NO_FRESHCLAM=true \
-            --volume "$sig_dir/assetflow-smoke.hdb:/var/lib/clamav/assetflow-smoke.hdb:ro" \
+            --volume "$sig_dir/assetflow-smoke.hdb:/var/lib/clamav/assetflow-smoke.hdb" \
             clamav/clamav:1.4-debian13-slim
 
           if ! node --input-type=module -e '
