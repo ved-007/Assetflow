@@ -64,6 +64,62 @@ jobs:
       - run: pnpm test:e2e
         env:
           ASSETFLOW_E2E_PRODUCTION: "1"
+      - name: Verify real uploads with private storage and scanner
+        shell: bash
+        env:
+          ASSETFLOW_E2E_PRODUCTION: "1"
+          STORAGE_BUCKET: assetflow-upload-smoke
+          CLAMD_HOST: 127.0.0.1
+          CLAMD_PORT: "3310"
+        run: |
+          curl --fail --silent --show-error --request PUT --retry 5 --retry-all-errors --retry-delay 2 \
+            --aws-sigv4 aws:amz:us-east-1:s3 --user assetflow-local:local-object-storage-only \
+            http://127.0.0.1:9000/assetflow-upload-smoke
+
+          sig_dir="$RUNNER_TEMP/assetflow-smoke"
+          mkdir -p "$sig_dir"
+          printf '%s\n' '4c5fa13af4b99f55db0b75960067c73a:33:AssetFlow.Verification.Fixture' > "$sig_dir/assetflow-smoke.hdb"
+          chmod 0644 "$sig_dir/assetflow-smoke.hdb"
+
+          trap 'docker rm -f assetflow-upload-scanner >/dev/null 2>&1 || true' EXIT
+          docker run --detach --name assetflow-upload-scanner \
+            --publish 127.0.0.1:3310:3310 \
+            --env CLAMAV_NO_FRESHCLAM=true \
+            --volume "$sig_dir/assetflow-smoke.hdb:/var/lib/clamav/assetflow-smoke.hdb:ro" \
+            clamav/clamav:1.4-debian13-slim
+
+          if ! node --input-type=module -e '
+            import net from "node:net";
+            const deadline = Date.now() + 90_000;
+            const ping = () => new Promise((resolve, reject) => {
+              const socket = net.createConnection({ host: "127.0.0.1", port: 3310 });
+              let data = "";
+              const timer = setTimeout(() => socket.destroy(new Error("timeout")), 3_000);
+              socket.once("connect", () => socket.write("zPING\0"));
+              socket.on("data", (chunk) => {
+                data += chunk.toString("utf8");
+                if (data.includes("\0")) {
+                  clearTimeout(timer);
+                  socket.destroy();
+                  if (data.startsWith("PONG\0")) resolve();
+                  else reject(new Error(data));
+                }
+              });
+              socket.once("error", (err) => { clearTimeout(timer); reject(err); });
+              socket.once("close", () => { clearTimeout(timer); reject(new Error("closed")); });
+            });
+            while (Date.now() < deadline) {
+              try { await ping(); process.exit(0); } catch {}
+              await new Promise((r) => setTimeout(r, 1_000));
+            }
+            console.error("clamd did not respond with PONG");
+            process.exit(1);
+          '; then
+            docker logs assetflow-upload-scanner
+            exit 1
+          fi
+
+          pnpm test:e2e --config=playwright.uploads.config.ts --project=chromium
 
       - name: Stop local services
         if: always()
