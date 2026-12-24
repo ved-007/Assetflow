@@ -1,0 +1,12 @@
+{
+  "name": "assetflow",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "pnpm config set nodeLinker hoisted --location project && pnpm install --frozen-lockfile",
+    "build": "npx --yes @aws-amplifygen3/adapter-nextjs@1.1.1",
+    "output_directory": ".amplify"
+  }
+}
